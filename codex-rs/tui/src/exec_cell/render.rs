@@ -195,15 +195,27 @@ impl HistoryCell for ExecCell {
     }
 
     fn transcript_lines(&self, width: u16) -> Vec<Line<'static>> {
+        let highlighted_commands =
+            self.transcript_command_cache
+                .get_or_highlight(self.calls.len(), || {
+                    self.iter_calls()
+                        .map(|call| {
+                            let script = strip_bash_lc_and_escape(&call.command);
+                            highlight_bash_to_lines(&script)
+                        })
+                        .collect()
+                });
         let mut lines: Vec<Line<'static>> = vec![];
-        for (i, call) in self.iter_calls().enumerate() {
+        for (i, (call, highlighted_script)) in self
+            .iter_calls()
+            .zip(highlighted_commands.iter())
+            .enumerate()
+        {
             if i > 0 {
                 lines.push("".into());
             }
-            let script = strip_bash_lc_and_escape(&call.command);
-            let highlighted_script = highlight_bash_to_lines(&script);
             let cmd_display = adaptive_wrap_lines(
-                &highlighted_script,
+                highlighted_script,
                 RtOptions::new(width as usize)
                     .initial_indent("$ ".magenta().into())
                     .subsequent_indent("    ".into()),
