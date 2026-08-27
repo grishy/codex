@@ -755,6 +755,31 @@ mod tests {
     }
 
     #[test]
+    fn transcript_uses_plain_text_for_pathological_two_kib_bash_line() {
+        let token = "eHh4".repeat(512);
+        let script = format!("printf %s {token} | base64 -d >/dev/null");
+        assert!(script.len() > 1024);
+        assert!(script.len() < 4 * 1024);
+        let cell = ExecCell::new(
+            ExecCall {
+                call_id: "call-id".to_string(),
+                command: vec!["bash".into(), "-lc".into(), script.clone()],
+                parsed: Vec::new(),
+                output: None,
+                source: ExecCommandSource::Agent,
+                start_time: None,
+                duration: None,
+                interaction_input: None,
+            },
+            /*animations_enabled*/ false,
+        );
+
+        let expected = Line::from(vec!["$ ".magenta(), Span::raw(script)]);
+
+        assert_eq!(cell.transcript_lines(u16::MAX), vec![expected]);
+    }
+
+    #[test]
     fn user_shell_output_is_limited_by_screen_lines() {
         let long_url_like = format!(
             "https://example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890/{}",
