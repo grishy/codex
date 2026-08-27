@@ -195,15 +195,27 @@ impl HistoryCell for ExecCell {
     }
 
     fn transcript_lines(&self, width: u16) -> Vec<Line<'static>> {
+        let highlighted_commands =
+            self.transcript_command_cache
+                .get_or_highlight(self.calls.len(), || {
+                    self.iter_calls()
+                        .map(|call| {
+                            let script = strip_bash_lc_and_escape(&call.command);
+                            highlight_bash_to_lines(&script)
+                        })
+                        .collect()
+                });
         let mut lines: Vec<Line<'static>> = vec![];
-        for (i, call) in self.iter_calls().enumerate() {
+        for (i, (call, highlighted_script)) in self
+            .iter_calls()
+            .zip(highlighted_commands.iter())
+            .enumerate()
+        {
             if i > 0 {
                 lines.push("".into());
             }
-            let script = strip_bash_lc_and_escape(&call.command);
-            let highlighted_script = highlight_bash_to_lines(&script);
             let cmd_display = adaptive_wrap_lines(
-                &highlighted_script,
+                highlighted_script,
                 RtOptions::new(width as usize)
                     .initial_indent("$ ".magenta().into())
                     .subsequent_indent("    ".into()),
@@ -752,6 +764,31 @@ mod tests {
             .iter()
             .map(|span| span.content.as_ref())
             .collect::<String>()
+    }
+
+    #[test]
+    fn transcript_uses_plain_text_for_pathological_two_kib_bash_line() {
+        let token = "eHh4".repeat(512);
+        let script = format!("printf %s {token} | base64 -d >/dev/null");
+        assert!(script.len() > 1024);
+        assert!(script.len() < 4 * 1024);
+        let cell = ExecCell::new(
+            ExecCall {
+                call_id: "call-id".to_string(),
+                command: vec!["bash".into(), "-lc".into(), script.clone()],
+                parsed: Vec::new(),
+                output: None,
+                source: ExecCommandSource::Agent,
+                start_time: None,
+                duration: None,
+                interaction_input: None,
+            },
+            /*animations_enabled*/ false,
+        );
+
+        let expected = Line::from(vec!["$ ".magenta(), Span::raw(script)]);
+
+        assert_eq!(cell.transcript_lines(u16::MAX), vec![expected]);
     }
 
     #[test]

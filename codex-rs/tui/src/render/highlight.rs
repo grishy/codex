@@ -19,9 +19,9 @@
 //! the theme via `theme_lock()`.
 //!
 //! **Guardrails:** inputs exceeding 512 KB or 10 000 lines, or containing an
-//! individual line longer than 4 KiB, are rejected early (returns `None`) to
-//! prevent pathological CPU/memory usage.  Callers must fall back to plain
-//! unstyled text.
+//! individual line longer than 4 KiB, are rejected early (returns `None`).
+//! Shell-command highlighting uses a tighter 1 KiB line limit for the Bash
+//! grammar. Callers fall back to plain unstyled text in both cases.
 
 use ratatui::style::Color as RtColor;
 use ratatui::style::Modifier;
@@ -590,6 +590,10 @@ const MAX_HIGHLIGHT_LINES: usize = 10_000;
 /// Skip highlighting when an individual line is longer than 4 KiB.
 pub(crate) const MAX_HIGHLIGHT_LINE_BYTES: usize = 4 * 1024;
 
+/// Shell commands often contain opaque payloads that are expensive for the
+/// Bash grammar to parse.
+const MAX_BASH_HIGHLIGHT_LINE_BYTES: usize = 1024;
+
 /// Check whether an input exceeds the safe highlighting limits.
 ///
 /// Callers that highlight content in a loop (e.g. per diff-line) should
@@ -684,21 +688,32 @@ pub(crate) fn highlight_code_to_lines(code: &str, lang: &str) -> Vec<Line<'stati
     if let Some(line_spans) = highlight_to_line_spans(code, lang) {
         line_spans.into_iter().map(Line::from).collect()
     } else {
-        // Fallback: plain text, one Line per source line.
-        // Use `lines()` instead of `split('\n')` to avoid a phantom trailing
-        // empty element when the input ends with '\n' (as pulldown-cmark emits).
-        let mut result: Vec<Line<'static>> =
-            code.lines().map(|l| Line::from(l.to_string())).collect();
-        if result.is_empty() {
-            result.push(Line::from(String::new()));
-        }
-        result
+        plain_code_lines(code)
     }
 }
 
-/// Backward-compatible wrapper for bash highlighting used by exec cells.
+/// Highlight a shell command, with a tighter line limit for the Bash grammar.
 pub(crate) fn highlight_bash_to_lines(script: &str) -> Vec<Line<'static>> {
+    if script
+        .lines()
+        .any(|line| line.len() > MAX_BASH_HIGHLIGHT_LINE_BYTES)
+    {
+        return plain_code_lines(script);
+    }
     highlight_code_to_lines(script, "bash")
+}
+
+fn plain_code_lines(code: &str) -> Vec<Line<'static>> {
+    // Use `lines()` instead of `split('\n')` to avoid a phantom trailing
+    // empty element when the input ends with '\n' (as pulldown-cmark emits).
+    let mut result: Vec<Line<'static>> = code
+        .lines()
+        .map(|line| Line::from(line.to_string()))
+        .collect();
+    if result.is_empty() {
+        result.push(Line::from(String::new()));
+    }
+    result
 }
 
 /// Highlight code and return per-line styled spans for diff integration.
@@ -1167,6 +1182,23 @@ mod tests {
         assert_eq!(
             highlight_code_to_lines(&code, "bash"),
             vec![Line::from(code)]
+        );
+    }
+
+    #[test]
+    fn bash_line_limit_is_inclusive_and_narrower_than_generic_limit() {
+        let at_limit = "x".repeat(MAX_BASH_HIGHLIGHT_LINE_BYTES);
+        let over_limit = "x".repeat(MAX_BASH_HIGHLIGHT_LINE_BYTES + 1);
+
+        assert!(highlight_code_to_styled_spans(&at_limit, "bash").is_some());
+        assert_eq!(
+            highlight_bash_to_lines(&at_limit),
+            highlight_code_to_lines(&at_limit, "bash")
+        );
+        assert!(highlight_code_to_styled_spans(&over_limit, "bash").is_some());
+        assert_eq!(
+            highlight_bash_to_lines(&over_limit),
+            vec![Line::from(over_limit)]
         );
     }
 

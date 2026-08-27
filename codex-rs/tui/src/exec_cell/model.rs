@@ -10,6 +10,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use super::live_output::LiveCommandOutput;
+use super::transcript_command_cache::TranscriptCommandCache;
 use codex_app_server_protocol::CommandExecutionSource as ExecCommandSource;
 use codex_protocol::parse_command::ParsedCommand;
 use itertools::Either;
@@ -76,8 +77,9 @@ pub(crate) struct ExecCall {
 
 #[derive(Debug)]
 pub(crate) struct ExecCell {
-    pub(crate) calls: Vec<ExecCall>,
+    pub(super) calls: Vec<ExecCall>,
     animations_enabled: bool,
+    pub(super) transcript_command_cache: TranscriptCommandCache,
 }
 
 impl ExecCell {
@@ -85,6 +87,7 @@ impl ExecCell {
         Self {
             calls: vec![call],
             animations_enabled,
+            transcript_command_cache: TranscriptCommandCache::default(),
         }
     }
 
